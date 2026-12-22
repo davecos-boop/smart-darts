@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {scorePoint,hit,NUMBERS,homography,project,CARDINALS,validCalibration} from '../src/board.js';
+import {createMatch,submitTurn,nextLeg,checkoutSuggestions,assignKiller} from '../src/rules.js';
+import {emptyData,createPlayer,playerStats,archive,validateBackup} from '../src/storage.js';
+import {suggestTips} from '../src/vision.js';
+const players=[{id:'a',name:'David'},{id:'b',name:'Alex'}];
+const make=(game='501',opts={},p=players)=>createMatch(p,{game,...opts});
+const turn=(m,...d)=>submitTurn(m,d);
+test('standard dartboard geometry: every sector and all rings',()=>{
+  NUMBERS.forEach((n,i)=>{const a=i*Math.PI/10;for(const [r,m] of [[.3,1],[.605,3],[.975,2],[.8,1]]){const d=scorePoint(r*Math.sin(a),-r*Math.cos(a));assert.equal(d.n,n);assert.equal(d.m,m);}});
+  assert.equal(scorePoint(0,0).value,50);assert.equal(scorePoint(0,.06).value,25);assert.equal(scorePoint(1.02,0).value,0);
+});
+test('perspective calibration recovers four control points',()=>{
+  const p=[[120,16],[280,130],[148,290],[12,146]];assert.ok(validCalibration(p));const h=homography(p,CARDINALS);p.forEach((v,i)=>{const q=project(h,...v);assert.ok(Math.abs(q[0]-CARDINALS[i][0])<1e-8);assert.ok(Math.abs(q[1]-CARDINALS[i][1])<1e-8);});
+  assert.equal(validCalibration([[0,0],[1,1],[2,2],[3,3]]),false);
+});
+test('501 scoring and automatic turn rotation',()=>{let m=make();m=turn(m,hit(20,3),hit(20,3),hit(20,3));assert.equal(m.state[0].remaining,321);assert.equal(m.active,1);assert.equal(m.log[0].points,180);});
+test('bust returns start score and ignores later darts',()=>{let m=make();m.state[0].remaining=40;m=turn(m,hit(20),hit(20,3),hit(10));assert.equal(m.state[0].remaining,40);assert.equal(m.log[0].darts.length,2);assert.equal(m.log[0].points,0);assert.equal(m.log[0].bust,true);});
+test('double-out and bull checkout',()=>{let m=make();m.state[0].remaining=50;m=turn(m,hit(25,2));assert.equal(m.winner,'a');assert.equal(m.status,'complete');});
+test('invalid single finish busts',()=>{let m=make();m.state[0].remaining=20;m=turn(m,hit(20));assert.ok(m.log[0].bust);});
+test('remaining one busts in double-out',()=>{let m=make();m.state[0].remaining=21;m=turn(m,hit(20));assert.ok(m.log[0].bust);});
+test('single-out accepts single one',()=>{let m=make('301',{finish:'single'});m.state[0].remaining=1;m=turn(m,hit(1));assert.equal(m.winner,'a');});
+test('master-out accepts triple finish',()=>{let m=make('701',{finish:'master'});m.state[0].remaining=60;m=turn(m,hit(20,3));assert.equal(m.winner,'a');});
+test('double-in ignores earlier singles',()=>{let m=make('301',{start:'double'});m=turn(m,hit(20),hit(10,2),hit(20));assert.equal(m.state[0].remaining,261);assert.equal(m.state[0].opened,true);});
+test('multiple legs reset points and preserve legs won',()=>{let m=make('501',{legs:3});m.state[0].remaining=40;m=turn(m,hit(20,2));assert.equal(m.status,'leg-complete');assert.equal(m.players[0].legs,1);m=nextLeg(m);assert.equal(m.leg,2);assert.equal(m.state[0].remaining,501);assert.equal(m.players[0].legs,1);});
+test('Cricket closes targets then scores extra marks',()=>{let m=make('cricket');m=turn(m,hit(20,3),hit(20,2));assert.equal(m.state[0].marks[20],3);assert.equal(m.state[0].points,40);m=turn(m,hit(20,3));m=turn(m,hit(20,3));assert.equal(m.state[0].points,40);});
+test('Cricket requires opponent score parity to win',()=>{let m=make('cricket');for(const n of [15,16,17,18,19,20])m.state[0].marks[n]=3;m.state[1].points=30;m=turn(m,hit(25,2),hit(25));assert.equal(m.status,'playing');});
+test('Around the Clock advances only once per correct dart',()=>{let m=make('around');m=turn(m,hit(1,3),hit(2,2),hit(4));assert.equal(m.state[0].target,3);});
+test('Shanghai instant win on current number, single double triple',()=>{let m=make('shanghai');m=turn(m,hit(1),hit(1,2),hit(1,3));assert.equal(m.winner,'a');});
+test('Killer becomes armed on own double and attacks rivals',()=>{let m=make('killer');assignKiller(m,0,10);m=turn(m,hit(10,2),hit(2,2),hit(2,2));assert.equal(m.state[1].lives,1);m=turn(m,hit(0));m=turn(m,hit(2,2));assert.equal(m.winner,'a');});
+test('Count-Up highest score wins after final round',()=>{let m=make('countup',{rounds:1});m=turn(m,hit(20,3));m=turn(m,hit(20));assert.equal(m.winner,'a');});
+test('Count-Up tied leaders draw',()=>{let m=make('countup',{rounds:1});m=turn(m,hit(20));m=turn(m,hit(20));assert.equal(m.status,'tie');assert.deepEqual(m.tieLeaders,['a','b']);});
+test('checkout suggestions satisfy finish requirements',()=>{assert.equal(checkoutSuggestions(40)[0],'D20');assert.equal(checkoutSuggestions(50)[0],'BULL');assert.deepEqual(checkoutSuggestions(169),[]);assert.ok(checkoutSuggestions(170).length);});
+test('unique names are normalized case-insensitively',()=>{let db=emptyData();createPlayer(db,'   David  Smith');assert.throws(()=>createPlayer(db,'DAVID smith'));assert.throws(()=>createPlayer(db,' '));});
+test('completed match saved once and stats are derived from history',()=>{let db=emptyData();db.players=players;let m=make();m.state[0].remaining=60;m=turn(m,hit(20),hit(20,2));db.active=m;archive(db);archive(db);assert.equal(db.matches.length,1);const s=playerStats(db,'a');assert.equal(s.matches,1);assert.equal(s.wins,1);assert.equal(s.darts,2);assert.equal(s.bestCheckout,60);assert.equal(s.threeDartAverage,90);assert.equal(validateBackup(db).matches.length,1);});
+test('experimental vision returns no candidates on identical images',()=>{const r={size:50,data:new Uint8ClampedArray(50*50*4)};assert.deepEqual(suggestTips(r,r),[]);});
