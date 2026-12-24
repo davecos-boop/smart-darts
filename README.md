@@ -1,6 +1,14 @@
 # Smart Darts
 
-A mobile-first progressive web app for handheld, end-of-turn darts scoring. No mounted camera, paid API, account or build step is required for this first release.
+A mobile-first progressive web app for manual photo scoring and experimental live scoring with a mounted phone.
+
+## Live camera
+
+Open the game over HTTPS or localhost. Select Live and Start camera. Mount the phone securely outside the throwing path with the whole board visible. Tap the outer double ring at 20, 6, 3 and 11 in order. With the board clear, select Board ready and wait for Watching.
+
+Throw one dart at a time. Wait for a score or review prompt before the next throw. Tap the actual entry point on a frozen frame, accept the estimate, record a miss or ignore a false alarm. Use Throw missed by camera for undetected darts. Switching to Keypad stops the camera. Verify the total and confirm the turn, then remove darts and select Board ready again.
+
+The detector compares settled frames locally. It estimates the tip from the narrow end of a changed shape. Shadows, overlapping darts, camera shake, lighting and perspective can cause missed or incorrect scores. Recalibrate if the phone moves. Backgrounding the app stops video.
 
 ## Run locally
 

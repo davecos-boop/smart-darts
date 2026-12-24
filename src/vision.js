@@ -44,7 +44,7 @@ export function suggestTips(reference,current){
     let bins=[0,0];for(const d of ps){if(d<lo+(hi-lo)*.25)bins[0]++;if(d>hi-(hi-lo)*.25)bins[1]++;}
     const at=bins[0]<=bins[1]?lo:hi;
     const x=2*(mx+at*ux)/(n-1)-1,y=2*(my+at*uy)/(n-1)-1;
-    components.push({x,y,hit:scorePoint(x,y),size:queue.length,confidence:'unverified'});
+    components.push({x,y,hit:scorePoint(x,y),size:queue.length,confidence:'unverified',ratio,taper:Math.min(...bins)/Math.max(...bins),length:hi-lo});
   }
   return components.sort((a,b)=>b.size-a.size).slice(0,3);
 }

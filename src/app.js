@@ -1,3 +1,4 @@
+import {monitor} from './monitor.js';
 import {GAMES,defaults,isX01,createMatch,submitTurn,nextLeg,checkoutSuggestions,targets} from './rules.js';
 import {hit,drawBoard,boardPoint,scorePoint,homography,project,CARDINALS,validCalibration} from './board.js';
 import {load,save,createPlayer,playerStats,archive,validateBackup} from './storage.js';
@@ -6,6 +7,10 @@ import {rectify,suggestTips} from './vision.js';
 const app=document.querySelector('#app'), db=load();
 let settings={...defaults}, selected=[], draft=[], boardMarks=[], mode='board', multiplier=1, profile=null, filter='all';
 let photo=null, calibration=[], mapping=null, photoMarks=[], reference=null, referenceMode=false, visionNote='', photoZoom=1, toastTimer;
+const live=monitor(render,addDart,()=>draft.length,notify);
+function suspendCamera(){live.stop();if(mode==='live')render();}
+window.addEventListener('pagehide',suspendCamera);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendCamera();});
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const name=id=>db.players.find(p=>p.id===id)?.name||'Player';
 const gameName=id=>GAMES.find(g=>g.id===id)?.name||id;
@@ -13,10 +18,10 @@ const initials=n=>n.trim().slice(0,2).toUpperCase();
 function notify(message){const t=document.querySelector('#toast');t.textContent=message;t.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible'),3600);}
 function persist(){const ok=save(db);const el=document.querySelector('#save-status');el.innerHTML=ok?'<i></i> Saved on device':'Storage unavailable';if(!ok)notify('Could not save. Export a backup before closing.');}
 function navigate(page){if(location.hash==='#'+page)render();else location.hash=page;}
-function resetInput(){draft=[];boardMarks=[];photoMarks=[];photo=null;calibration=[];mapping=null;referenceMode=false;visionNote='';photoZoom=1;multiplier=1;}
+function resetInput(){live.next();draft=[];boardMarks=[];photoMarks=[];photo=null;calibration=[];mapping=null;referenceMode=false;visionNote='';photoZoom=1;multiplier=1;}
 function route(){return ['setup','play','players','history'].includes(location.hash.slice(1))?location.hash.slice(1):'setup';}
 function render(){
-  const page=route();document.querySelectorAll('[data-nav]').forEach(a=>a.classList.toggle('active',a.dataset.nav===page));
+  const page=route();if(page!=='play'||mode!=='live'||db.active?.status!=='playing')live.stop();document.querySelectorAll('[data-nav]').forEach(a=>a.classList.toggle('active',a.dataset.nav===page));
   if(page==='setup')renderSetup();else if(page==='play')renderPlay();else if(page==='players')renderPlayers();else renderHistory();
 }
 function renderSetup(){
@@ -49,12 +54,13 @@ function renderPlay(){
   <section class="panel"><div class="spread"><h2>Enter darts</h2><div class="turn-total">${draft.reduce((a,d)=>a+d.value,0)}</div></div>
   <div class="dart-slots">${[0,1,2].map(i=>`<button class="dart-slot ${draft[i]?'filled':''}" ${draft[i]?'data-remove-dart="'+i+'"':'disabled'} aria-label="${draft[i]?'Remove dart '+(i+1):'Dart '+(i+1)}"><small>DART ${i+1}</small><b>${draft[i]?draft[i].label:'—'}</b></button>`).join('')}</div>
   ${draft.length>1?`<div class="small-row">${draft.slice(1).map((_,i)=>`<button data-swap="${i+1}">⇄ ${i+1} & ${i+2}</button>`).join('')}<small>Confirm throwing order.</small></div>`:''}
-  <div class="segmented">${[['photo','Camera'],['board','Dartboard'],['keypad','Keypad']].map(([id,label])=>`<button data-mode="${id}" class="${mode===id?'selected':''}">${label}</button>`).join('')}</div>
-  ${mode==='photo'?photoControls():mode==='board'?'<p class="small">Tap the dart entry point. Tap a dart above to remove it.</p><div class="board-wrap"><canvas id="board" width="640" height="640" aria-label="Interactive dartboard"></canvas></div>':keypad()}
-  <button class="primary wide" data-action="submit" ${draft.length?'':'disabled'}>Confirm turn · ${draft.reduce((a,d)=>a+d.value,0)} points →</button>
+  <div class="segmented">${[['photo','Photo'],['live','Live'],['board','Dartboard'],['keypad','Keypad']].map(([id,label])=>`<button data-mode="${id}" class="${mode===id?'selected':''}">${label}</button>`).join('')}</div>
+  ${mode==='live'?live.controls():mode==='photo'?photoControls():mode==='board'?'<p class="small">Tap the dart entry point. Tap a dart above to remove it.</p><div class="board-wrap"><canvas id="board" width="640" height="640" aria-label="Interactive dartboard"></canvas></div>':keypad()}
+  <button class="primary wide" data-action="submit" ${draft.length&&!live.pending()?'':'disabled'}>Confirm turn · ${draft.reduce((a,d)=>a+d.value,0)} points →</button>
   <div class="row"><button class="ghost wide" data-action="clear" ${draft.length?'':'disabled'}>Clear darts</button><button class="ghost wide" data-action="undo" ${db.undo?'':'disabled'}>Undo last turn</button></div></section>`}
   ${log?`<section class="panel"><div class="spread"><h2>Last turn</h2><small>${esc(log.playerName)}</small></div><div class="spread"><span>${log.darts.map(d=>d.label).join(' · ')}</span><b>${log.bust?'BUST':log.points+' pts'}</b></div>${log.note?`<div class="hint">${esc(log.note)}</div>`:''}</section>`:''}`;
   if(!finished&&mode==='board'){const c=document.querySelector('#board');drawBoard(c,boardMarks.filter(Boolean));c.onclick=e=>{const [x,y]=canvasCoordinates(c,e);const pt=boardPoint(c,x,y);addDart(scorePoint(...pt),pt,null);};}
+  if(!finished&&mode==='live')live.mount();
   if(!finished&&mode==='photo'&&photo)renderPhotoCanvas();
 }
 function keypad(){return `<div class="segmented">${[[1,'Single'],[2,'Double'],[3,'Triple']].map(([n,label])=>`<button data-mult="${n}" class="${multiplier===n?'selected':''}">${label}</button>`).join('')}</div><div class="numbers">${Array.from({length:20},(_,i)=>`<button data-num="${i+1}">${i+1}</button>`).join('')}</div><div class="segmented"><button data-hit="25">25</button><button data-hit="50">Bull</button><button data-hit="0">Miss</button></div>`;}
@@ -113,6 +119,7 @@ app.addEventListener('click',e=>{
   if(b.dataset.go){navigate(b.dataset.go);return;}
   if(b.dataset.game){settings.game=b.dataset.game;render();return;}
   if(b.dataset.unselect){selected=selected.filter(id=>id!==b.dataset.unselect);render();return;}
+  if(b.dataset.live){live.action(b.dataset.live);return;}
   if(b.dataset.mode){mode=b.dataset.mode;if(mode!=='photo')referenceMode=false;render();return;}
   if(b.dataset.profile){profile=b.dataset.profile;filter='all';render();return;}
   if(b.dataset.mult){multiplier=Number(b.dataset.mult);render();return;}
@@ -132,7 +139,7 @@ app.addEventListener('click',e=>{
     }else if(action==='next-leg'){db.active=nextLeg(db.active);db.undo=null;resetInput();persist();render();}
     else if(action==='finish'){archive(db);db.active=null;db.undo=null;resetInput();persist();navigate('setup');}
     else if(action==='undo'){if(!db.undo)return;db.matches=db.matches.filter(m=>m.id!==db.active.id);db.active=db.undo;db.undo=null;resetInput();persist();render();notify('Last turn undone.');}
-    else if(action==='clear'){draft=[];boardMarks=[];photoMarks=[];visionNote='';render();}
+    else if(action==='clear'){live.next();draft=[];boardMarks=[];photoMarks=[];visionNote='';render();}
     else if(action==='capture'||action==='pick-photo'){referenceMode=false;document.querySelector(action==='capture'?'#camera-input':'#gallery-input').click();}
     else if(action==='reference'){referenceMode=true;document.querySelector('#camera-input').click();}
     else if(action==='zoom'){photoZoom=photoZoom===3?1:photoZoom+1;render();}
